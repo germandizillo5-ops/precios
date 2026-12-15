@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="es-AR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Portantino · Consulta de precios</title>
+<style>
+:root{--bg:#f6f6f4;--card:#fff;--tx:#1d1d1b;--mut:#6b6b66;--ac:#1f4e79;--bd:#e2e2dc;--warn:#fff4d6;--wtx:#7a5200}
+@media(prefers-color-scheme:dark){:root{--bg:#161616;--card:#222;--tx:#f0f0ec;--mut:#a0a09a;--ac:#7db3e6;--bd:#383835;--warn:#3a2f10;--wtx:#f1c96a}}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--tx)}
+main{max-width:640px;margin:0 auto;padding:16px}
+h1{font-size:1.1rem;margin:0 0 12px;color:var(--mut);font-weight:600}
+.hero{background:var(--card);border:2px solid var(--ac);border-radius:14px;padding:18px;margin-bottom:16px}
+.hero small{color:var(--mut);text-transform:uppercase;letter-spacing:.05em}
+.hero h2{margin:4px 0 8px;font-size:1.3rem}
+.price{font-size:2rem;font-weight:700;color:var(--ac)}
+.det{margin-top:8px;font-size:.85rem;color:var(--mut)}
+.warn{background:var(--warn);color:var(--wtx);border-radius:14px;padding:16px;margin-bottom:16px;font-weight:600}
+.bar{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap}
+input,select{font:inherit;padding:12px;border:1px solid var(--bd);border-radius:10px;background:var(--card);color:var(--tx);flex:1;min-width:140px}
+.item{display:flex;justify-content:space-between;gap:12px;background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:12px;margin-bottom:8px}
+.item b{display:block}.item span{color:var(--mut);font-size:.8rem}
+.item .p{font-weight:700;white-space:nowrap;color:var(--ac)}
+.msg{text-align:center;color:var(--mut);padding:24px}
+footer{text-align:center;color:var(--mut);font-size:.75rem;padding:16px}
+</style>
+</head>
+<body>
+<main>
+<h1>Portantino · Precios del salón</h1>
+<div id="hero"></div>
+<div class="bar">
+  <input id="q" type="search" placeholder="Buscar modelo o código…" autocomplete="off">
+  <select id="cat"><option value="">Todas las categorías</option></select>
+</div>
+<div id="list"><div class="msg">Cargando precios…</div></div>
+<footer id="foot">Precios en pesos argentinos. Sujetos a modificación. Consultá con un vendedor.</footer>
+</main>
+<script>
+// ====== CONFIGURACIÓN: pegá acá las URLs de "Publicar en la web → CSV" de cada pestaña ======
+const URL_ARTICULOS = "https://docs.google.com/spreadsheets/d/129GCQoRRo4fKzcs6dNXj6043lAWWOXv1/edit?gid=2127918451#gid=2127918451";
+const URL_EXHIBICION = "https://docs.google.com/spreadsheets/d/129GCQoRRo4fKzcs6dNXj6043lAWWOXv1/edit?gid=1677395992#gid=1677395992";
+// ===========================================================================================
+
+const $ = id => document.getElementById(id);
+const fmt = n => new Intl.NumberFormat("es-AR",{style:"currency",currency:"ARS",maximumFractionDigits:0}).format(n);
+const esc = s => String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const norm = s => String(s??"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().trim();
+
+function parseCSV(t){
+  const rows=[];let r=[],f="",q=false;
+  for(let i=0;i<t.length;i++){const c=t[i];
+    if(q){if(c=='"'){if(t[i+1]=='"'){f+='"';i++}else q=false}else f+=c}
+    else if(c=='"')q=true;
+    else if(c==","){r.push(f);f=""}
+    else if(c=="\n"||c=="\r"){if(c=="\r"&&t[i+1]=="\n")i++;r.push(f);rows.push(r);r=[];f=""}
+    else f+=c}
+  if(f||r.length){r.push(f);rows.push(r)}
+  const h=(rows.shift()||[]).map(x=>x.trim().toUpperCase());
+  return rows.filter(x=>x.some(v=>v.trim())).map(x=>Object.fromEntries(h.map((k,i)=>[k,(x[i]||"").trim()])));
+}
+// Acepta "1.234.567,89", "1234567.89" y "$ 1.234"
+function toNum(v){
+  let s=String(v??"").replace(/[^\d.,-]/g,"");
+  if(!s)return NaN;
+  if(s.includes(",")) s=s.replace(/\./g,"").replace(",",".");
+  else if(/^-?\d{1,3}(\.\d{3})+$/.test(s)) s=s.replace(/\./g,"");
+  const n=parseFloat(s);return isFinite(n)?n:NaN;
+}
+async function load(u){
+  const r=await fetch(u+(u.includes("?")?"&":"?")+"t="+Date.now(),{cache:"no-store"});
+  if(!r.ok)throw new Error(r.status);
+  return parseCSV(await r.text());
+}
+
+let ARTS=new Map(),CAT=[];
+function activeArt(code){
+  const a=ARTS.get(norm(code));
+  if(!a||norm(a.ESTADO)!=="activo")return null;
+  const p=toNum(a.PRECIO);
+  return p>0?{...a,p}:null;
+}
+function resolveCombo(row){
+  const codes=[row.COD_PRINCIPAL,row.COD_ADICIONAL_1,row.COD_ADICIONAL_2].filter(c=>c&&c.trim());
+  if(!codes.length||!row.COD_PRINCIPAL)return null;
+  const parts=codes.map(activeArt);
+  if(parts.some(p=>!p))return null;
+  return{total:parts.reduce((s,p)=>s+p.p,0),parts};
+}
+
+function renderHero(qr){
+  const h=$("hero");
+  if(!qr){h.innerHTML="";return}
+  const row=CAT.find(r=>norm(r.ID_QR)===norm(qr));
+  const res=row&&resolveCombo(row);
+  if(!res){
+    h.innerHTML=`<div class="warn">Este modelo o configuración está discontinuado o su precio está a consultar con el vendedor. Mirá el resto del catálogo vigente acá abajo.</div>`;
+    return;
+  }
+  const det=res.parts.length>1?`<div class="det">${res.parts.map(p=>esc(p.DESCRIPCION)).join(" + ")}</div>`:"";
+  h.innerHTML=`<div class="hero"><small>${esc(row.CATEGORIA)}</small><h2>${esc(row.NOMBRE_PUBLICO||res.parts[0].DESCRIPCION)}</h2><div class="price">${fmt(res.total)}</div>${det}</div>`;
+}
+
+function renderList(){
+  const q=norm($("q").value),c=$("cat").value;
+  const items=CAT.filter(r=>!c||r.CATEGORIA===c).map(r=>({r,res:resolveCombo(r)}))
+    .filter(x=>x.res&&(!q||norm(x.r.NOMBRE_PUBLICO+" "+x.r.CATEGORIA+" "+x.r.COD_PRINCIPAL).includes(q)));
+  $("list").innerHTML=items.length?items.map(({r,res})=>
+    `<div class="item"><div><b>${esc(r.NOMBRE_PUBLICO)}</b><span>${esc(r.CATEGORIA)}</span></div><div class="p">${fmt(res.total)}</div></div>`).join("")
+    :`<div class="msg">No hay resultados.</div>`;
+}
+
+(async()=>{
+  const qr=new URLSearchParams(location.search).get("qr");
+  try{
+    const [a,e]=await Promise.all([load(URL_ARTICULOS),load(URL_EXHIBICION)]);
+    a.forEach(x=>{if(x.CODIGO)ARTS.set(norm(x.CODIGO),x)});
+    CAT=e.filter(x=>x.ID_QR);
+    [...new Set(CAT.map(x=>x.CATEGORIA).filter(Boolean))].sort().forEach(c=>$("cat").add(new Option(c,c)));
+    renderHero(qr);renderList();
+    $("q").oninput=renderList;$("cat").onchange=renderList;
+  }catch(err){
+    $("list").innerHTML=`<div class="msg">No pudimos cargar los precios. Consultá con un vendedor.</div>`;
+  }
+})();
+</script>
+</body>
+</html>
